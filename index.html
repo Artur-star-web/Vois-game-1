@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Голосовой Кораблик</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 50% 0%, #1b1b3a, #0a0a14);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    font-family: 'Segoe UI', Arial, sans-serif;
+    color: #fff;
+    user-select: none;
+    overflow: hidden;
+  }
+  #hud {
+    display: flex;
+    gap: 16px;
+    font-size: 14px;
+    margin-bottom: 8px;
+    letter-spacing: 1px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  #hud span { color: #4fc3f7; font-weight: bold; }
+  canvas {
+    background: #12122a;
+    border-radius: 14px;
+    box-shadow: 0 0 40px rgba(79, 195, 247, 0.25), inset 0 0 60px rgba(0,0,0,0.6);
+    touch-action: none;
+    max-width: 95vw;
+    max-height: 66vh;
+  }
+  #overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: rgba(5, 5, 15, 0.94);
+    backdrop-filter: blur(4px);
+    z-index: 10;
+    text-align: center;
+    padding: 20px;
+    overflow-y: auto;
+  }
+  #overlay h1 {
+    font-size: 34px;
+    margin: 0 0 8px;
+    background: linear-gradient(90deg, #4fc3f7, #ffd93d, #ff6b6b);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+  #overlay p { color: #aaa; margin: 4px 0; font-size: 14px; }
+  #overlay button {
+    margin: 5px;
+    padding: 11px 28px;
+    font-size: 15px;
+    font-weight: bold;
+    border: none;
+    border-radius: 50px;
+    background: linear-gradient(135deg, #4fc3f7, #2979ff);
+    color: #fff;
+    cursor: pointer;
+    box-shadow: 0 6px 24px rgba(41, 121, 255, 0.5);
+    transition: transform .15s;
+  }
+  #overlay button:active { transform: scale(0.95); }
+  #overlay button.alt {
+    background: linear-gradient(135deg, #69db7c, #38a169);
+    box-shadow: 0 6px 24px rgba(56, 161, 105, 0.5);
+  }
+  .hidden { display: none !important; }
+  .mute-btn {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    background: rgba(255,255,255,0.1);
+    border: 1px solid rgba(255,255,255,0.3);
+    color: #fff;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    cursor: pointer;
+    font-size: 17px;
+    z-index: 20;
+  }
+  #micStatus {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 20px;
+    background: rgba(255,255,255,0.1);
+    border: 1px solid rgba(255,255,255,0.3);
+    z-index: 20;
+  }
+  #micStatus.on { border-color: #69db7c; color: #69db7c; }
+  #micStatus.off { border-color: #ff6b6b; color: #ff6b6b; }
+  .top-list { font-size: 12px; color: #aaa; margin-top: 6px; max-height: 100px; overflow-y: auto; }
+  .top-list div { padding: 1px 0; }
+  .btn-row { display: flex; gap: 5px; flex-wrap: wrap; justify-content: center; }
+  #calibInfo {
+    position: absolute;
+    bottom: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 12px;
+    color: #aaa;
+    background: rgba(0,0,0,0.5);
+    padding: 6px 14px;
+    border-radius: 20px;
+    z-index: 15;
+  }
+</style>
+</head>
+<body>
+
+<div id="micStatus" class="off">🎤 Микрофон выкл</div>
+<button class="mute-btn" id="muteBtn">🔊</button>
+
+<div id="hud">
+  <div>Счёт: <span id="score">0</span></div>
+  <div>Рекорд: <span id="best">0</span></div>
+  <div>Громкость: <span id="vol">0</span></div>
+</div>
+
+<canvas id="game" width="800" height="500"></canvas>
+
+<div id="overlay">
+  <h1>ГОЛОСОВОЙ КОРАБЛИК</h1>
+  <p>Управляй кораблём голосом!</p>
+  <p>Тихо — корабль опускается</p>
+  <p>Громко — корабль поднимается</p>
+  <p>Удерживай его между препятствиями</p>
+  <div id="calibInfo" class="hidden">Калибровка... Шепчи, потом крикни</div>
+  <div class="btn-row">
+    <button id="startBtn">ИГРАТЬ</button>
+    <button id="calibBtn" class="alt">Калибровка</button>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const scoreEl = document.getElementById('score');
+const bestEl = document.getElementById('best');
+const volEl = document.getElementById('vol');
+const overlay = document.getElementById('overlay');
+const startBtn = document.getElementById('startBtn');
+const calibBtn = document.getElementById('calibBtn');
+const muteBtn = document.getElementById('muteBtn');
+const micStatus = document.getElementById('micStatus');
+const calibInfo = document.getElementById('calibInfo');
+
+let W = 800, H = 500;
+
+// ---------- АУДИО ----------
+let audioCtx = null;
+let analyser = null;
+let micStream = null;
+let micActive = false;
+let dataArray = null;
+
+// ---------- СОСТОЯНИЕ ----------
+let state = 'menu';
+let ship, obstacles, particles, stars;
+let score, best, speed, distance;
+let lastTime = 0;
+let spawnTimer = 0;
+let groundOffset = 0;
+let screenShake = 0;
+let minRMS = 0.01;    // порог тишины
+let maxRMS = 0.15;    // порог громкости (калибруется)
+let calibrated = false;
+let calibSamples = [];
+let calibPhase = 'quiet'; // quiet | loud
+let calibTimer = 0;
+
+best = parseInt(localStorage.getItem('voiceShipBest') || '0');
+bestEl.textContent = best;
+
+function resetGame() {
+  ship = {
+    x: 150,
+    y: H / 2,
+    w: 40,
+    h: 30,
+    vy: 0
+  };
+  obstacles = [];
+  particles = [];
+  stars = [];
+  for (let i = 0; i < 60; i++) {
+    stars.push({
+      x: Math.random() * W,
+      y: Math.random() * H,
+      size: Math.random() * 2 + 0.5,
+      speed: 0.2 + Math.random() * 0.5
+    });
+  }
+  score = 0;
+  speed = 3;
+  distance = 0;
+  spawnTimer = 0;
+  groundOffset = 0;
+  screenShake = 0;
+  scoreEl.textContent = '0';
+  volEl.textContent = '0';
+}
+
+// ---------- МИКРОФОН ----------
+async function initMic() {
+  try {
+    initAudio();
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const source = audioCtx.createMediaStreamSource(micStream);
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 1024;
+    analyser.smoothingTimeConstant = 0.3;
+    source.connect(analyser);
+    dataArray = new Float32Array(analyser.fftSize);
+    micActive = true;
+    micStatus.textContent = '🎤 Микрофон вкл';
+    micStatus.className = 'on';
+    return true;
+  } catch (e) {
+    console.error('Микрофон недоступен:', e);
+    micStatus.textContent = '🎤 Нет доступа';
+    micStatus.className = 'off';
+    return false;
+  }
+}
+
+function getVolume() {
+  if (!analyser || !micActive) return 0;
+  analyser.getFloatTimeDomainData(dataArray);
+  let sum = 0;
+  for (let i = 0; i < dataArray.length; i++) sum += dataArray[i] * dataArray[i];
+  const rms = Math.sqrt(sum / dataArray.length);
+  return rms;
+}
+
+// ---------- КАЛИБРОВКА ----------
+function startCalibration() {
+  if (!micActive) {
+    initMic().then(() => {
+      if (micActive) startCalibration();
+    });
+    return;
+  }
+  calibrated = false;
+  calibSamples = [];
+  calibPhase = 'quiet';
+  calibTimer = 0;
+  calibInfo.classList.remove('hidden');
+  calibInfo.textContent = 'Калибровка: ШЕПЧИ...';
+  state = 'calibrating';
+  overlay.classList.add('hidden');
+}
+
+function updateCalibration(dt) {
+  const rms = getVolume();
+  calibTimer += dt;
+
+  if (calibPhase === 'quiet') {
+    if (calibTimer > 100) { // 2 сек
+      calibPhase = 'loud';
+      calibTimer = 0;
+      calibInfo.textContent = 'Калибровка: КРИЧИ!';
+    }
+  } else if (calibPhase === 'loud') {
+    calibSamples.push(rms);
+    if (calibTimer > 150) { // 3 сек
+      // Анализ: берём 10-й и 90-й перцентили
+      calibSamples.sort((a, b) => a - b);
+      const p10 = calibSamples[Math.floor(calibSamples.length * 0.1)];
+      const p90 = calibSamples[Math.floor(calibSamples.length * 0.9)];
+      minRMS = Math.max(0.005, p10 * 0.8);
+      maxRMS = Math.max(p90 * 1.2, minRMS + 0.05);
+      calibrated = true;
+      calibInfo.classList.add('hidden');
+      startGame();
+    }
+  }
+}
+
+// ---------- ПРЕПЯТСТВИЯ ----------
+function spawnObstacle() {
+  const gapH = 180;
+  const gapY = 80 + Math.random() * (H - 160 - gapH);
+  // Верхнее препятствие
+  obstacles.push({
+    x: W + 20,
+    y: 0,
+    w: 60,
+    h: gapY,
+    type: 'top'
+  });
+  // Нижнее препятствие
+  obstacles.push({
+    x: W + 20,
+    y: gapY + gapH,
+    w: 60,
+    h: H - (gapY + gapH),
+    type: 'bottom'
+  });
+}
+
+// ---------- ЧАСТИЦЫ ----------
+function spawnParticles(x, y, color, count = 8) {
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const sp = Math.random() * 3 + 1;
+    particles.push({
+      x, y,
+      vx: Math.cos(a) * sp,
+      vy: Math.sin(a) * sp,
+      life: 1,
+      color,
+      size: Math.random() * 3 + 1
+    });
+  }
+}
+
+// ---------- ОБНОВЛЕНИЕ ----------
+function update(dt) {
+  const timeScale = dt / 16.67;
+
+  // Звёзды двигаются всегда
+  for (const s of stars) {
+    s.x -= s.speed * timeScale;
+    if (s.x < 0) s.x = W;
+  }
+
+  if (state === 'calibrating') {
+    updateCalibration(dt);
+    return;
+  }
+
+  if (state !== 'playing') return;
+
+  // Громкость → высота корабля
+  const vol = getVolume();
+  const normalized = Math.max(0, Math.min(1, (vol - minRMS) / (maxRMS - minRMS)));
+  volEl.textContent = Math.round(normalized * 100);
+
+  // Целевая скорость: громко — вверх, тихо — вниз
+  const targetVy = (0.5 - normalized) * 10; // normalized=1 → -5 (вверх), 0 → +5 (вниз)
+  ship.vy += (targetVy - ship.vy) * 0.15;
+  ship.y += ship.vy * timeScale * 1.5;
+
+  // Ограничения по вертикали
+  if (ship.y < 20) { ship.y = 20; ship.vy = 0; }
+  if (ship.y > H - 20) { ship.y = H - 20; ship.vy = 0; }
+
+  // Скорость мира
+  speed = 3 + Math.min(3, distance / 2000);
+  distance += speed * timeScale;
+
+  // Спавн препятствий
+  spawnTimer += dt;
+  const spawnInterval = Math.max(1200, 2200 - score * 15);
+  if (spawnTimer >= spawnInterval) {
+    spawnTimer = 0;
+    spawnObstacle();
+    score++;
+    scoreEl.textContent = score;
+  }
+
+  // Препятствия
+  for (let i = obstacles.length - 1; i >= 0; i--) {
+    const o = obstacles[i];
+    o.x -= speed * timeScale;
+
+    // Столкновение
+    if (
+      ship.x + ship.w > o.x && ship.x - ship.w < o.x + o.w &&
+      ship.y + ship.h/2 > o.y && ship.y - ship.h/2 < o.y + o.h
+    ) {
+      die();
+      return;
+    }
+
+    if (o.x + o.w < -50) obstacles.splice(i, 1);
+  }
+
+  // Частицы
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx * timeScale;
+    p.y += p.vy * timeScale;
+    p.life -= 0.03 * timeScale;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+
+  if (screenShake > 0) screenShake -= timeScale;
+}
+
+function die() {
+  state = 'gameover';
+  screenShake = 15;
+  spawnParticles(ship.x, ship.y, '#ff6b6b', 30);
+  if (score > best) {
+    best = score;
+    localStorage.setItem('voiceShipBest', best);
+    bestEl.textContent = best;
+  }
+  setTimeout(() => {
+    showOverlay('ИГРА ОКОНЧЕНА', `Счёт: ${score}  •  Рекорд: ${best}`, 'ЗАНОВО');
+  }, 600);
+}
+
+// ---------- ОТРИСОВКА ----------
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+
+  ctx.save();
+  if (screenShake > 0) {
+    ctx.translate(
+      (Math.random() - 0.5) * screenShake,
+      (Math.random() - 0.5) * screenShake
+    );
+  }
+
+  // Фон — градиент
+  const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+  bgGrad.addColorStop(0, '#0a0a20');
+  bgGrad.addColorStop(1, '#1a1a3a');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Звёзды
+  for (const s of stars) {
+    ctx.globalAlpha = 0.5 + Math.random() * 0.3;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(s.x, s.y, s.size, s.size);
+  }
+  ctx.globalAlpha = 1;
+
+  // Препятствия
+  for (const o of obstacles) {
+    const grad = ctx.createLinearGradient(o.x, 0, o.x + o.w, 0);
+    grad.addColorStop(0, '#ff6b6b');
+    grad.addColorStop(1, '#8b0000');
+    ctx.fillStyle = grad;
+    ctx.shadowColor = '#ff6b6b';
+    ctx.shadowBlur = 15;
+    ctx.fillRect(o.x, o.y, o.w, o.h);
+    ctx.shadowBlur = 0;
+
+    // Блик
+    ctx.fillStyle = 'rgba(255,255,255,0.2)';
+    ctx.fillRect(o.x, o.y, 4, o.h);
+  }
+
+  // Кораблик
+  if (state === 'playing' || state === 'gameover') {
+    ctx.save();
+    ctx.translate(ship.x, ship.y);
+
+    // Наклон в зависимости от скорости
+    const tilt = Math.max(-0.4, Math.min(0.4, ship.vy * 0.05));
+    ctx.rotate(tilt);
+
+    // Корпус
+    ctx.fillStyle = '#4fc3f7';
+    ctx.shadowColor = '#4fc3f7';
+    ctx.shadowBlur = 20;
+    ctx.beginPath();
+    ctx.moveTo(-20, 0);
+    ctx.lineTo(20, -10);
+    ctx.lineTo(20, 10);
+    ctx.closePath();
+    ctx.fill();
+
+    // Кабина
+    ctx.fillStyle = '#69db7c';
+    ctx.beginPath();
+    ctx.arc(0, 0, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Пламя
+    const flameLen = 10 + Math.random() * 8;
+    ctx.fillStyle = '#ffd93d';
+    ctx.beginPath();
+    ctx.moveTo(-20, -6);
+    ctx.lineTo(-20 - flameLen, 0);
+    ctx.lineTo(-20, 6);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+    ctx.restore();
+  }
+
+  // Частицы
+  for (const p of particles) {
+    ctx.globalAlpha = Math.max(0, p.life);
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x, p.y, p.size, p.size);
+  }
+  ctx.globalAlpha = 1;
+
+  // Визуализация громкости
+  if (state === 'playing' && micActive) {
+    const vol = getVolume();
+    const normalized = Math.max(0, Math.min(1, (vol - minRMS) / (maxRMS - minRMS)));
+    const barW = 200;
+    const barH = 8;
+    const barX = W / 2 - barW / 2;
+    const barY = H - 30;
+
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    ctx.fillRect(barX, barY, barW, barH);
+
+    const grad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
+    grad.addColorStop(0, '#4fc3f7');
+    grad.addColorStop(0.5, '#69db7c');
+    grad.addColorStop(1, '#ff6b6b');
+    ctx.fillStyle = grad;
+    ctx.fillRect(barX, barY, barW * normalized, barH);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    ctx.font = '11px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('ГРОМКОСТЬ', W / 2, barY - 5);
+  }
+
+  // Текст калибровки
+  if (state === 'calibrating') {
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.font = 'bold 24px Arial';
+    ctx.textAlign = 'center';
+    const text = calibPhase === 'quiet' ? 'ШЕПЧИ...' : 'КРИЧИ!';
+    ctx.fillText(text, W / 2, H / 2);
+
+    // Полоса громкости
+    const vol = getVolume();
+    const barW = 300;
+    const barH = 20;
+    const barX = W / 2 - barW / 2;
+    const barY = H / 2 + 40;
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    ctx.fillRect(barX, barY, barW, barH);
+    ctx.fillStyle = '#4fc3f7';
+    ctx.fillRect(barX, barY, barW * Math.min(1, vol * 5), barH);
+  }
+
+  ctx.restore();
+}
+
+// ---------- ЦИКЛ ----------
+function loop(time) {
+  const dt = Math.min(50, time - lastTime);
+  lastTime = time;
+
+  update(dt);
+  draw();
+
+  requestAnimationFrame(loop);
+}
+
+// ---------- СОСТОЯНИЯ ----------
+function showOverlay(title, subtitle, btnText) {
+  overlay.querySelector('h1').textContent = title;
+  const ps = overlay.querySelectorAll('p');
+  ps[0].textContent = subtitle;
+  ps[1].textContent = '';
+  ps[2].textContent = '';
+  ps[3].textContent = '';
+  const top = JSON.parse(localStorage.getItem('voiceShipTop') || '[]');
+  const topStr = top.length
+    ? top.slice(0, 10).map((t, i) => `<div>${i+1}. ${t}</div>`).join('')
+    : '<div style="color:#666">Пока пусто</div>';
+  overlay.querySelector('#calibInfo').classList.add('hidden');
+  startBtn.textContent = btnText;
+  overlay.classList.remove('hidden');
+}
+
+function startGame() {
+  resetGame();
+  state = 'playing';
+  overlay.classList.add('hidden');
+}
+
+// ---------- ЗВУК (для звуков) ----------
+let muted = localStorage.getItem('voiceShipMuted') === '1';
+muteBtn.textContent = muted ? '🔇' : '🔊';
+muteBtn.addEventListener('click', () => {
+  muted = !muted;
+  localStorage.setItem('voiceShipMuted', muted ? '1' : '0');
+  muteBtn.textContent = muted ? '🔇' : '🔊';
+});
+
+function initAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+// ---------- КНОПКИ ----------
+startBtn.addEventListener('click', async () => {
+  initAudio();
+  if (!micActive) {
+    const ok = await initMic();
+    if (!ok) {
+      alert('Нужен доступ к микрофону. Разреши его в настройках браузера.');
+      return;
+    }
+  }
+  if (!calibrated) {
+    startCalibration();
+  } else {
+    startGame();
+  }
+});
+
+calibBtn.addEventListener('click', async () => {
+  initAudio();
+  if (!micActive) {
+    await initMic();
+  }
+  if (micActive) startCalibration();
+});
+
+// Инициализация
+resetGame();
+state = 'menu';
+lastTime = performance.now();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
